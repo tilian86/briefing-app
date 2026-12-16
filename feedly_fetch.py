@@ -166,7 +166,27 @@ PAYWALL_MARKERS = (
 VOLLTEXT_AB_WOERTERN = 400
 
 
-def _detect_paywall_teaser(text: str):
+# 16.12.2026 (Wartungslauf): the-decoder.de haengt unter JEDEN Artikel einen
+# Werbekasten "THE DECODER+ ... Schon Abonnent? Anmelden". Der Abruf nimmt den Kasten
+# mit, und die kurzen Meldungen (300-380 Woerter inkl. Kasten, Artikel selbst ca. 150)
+# galten deshalb als "Paywall-Hinweis" — ~15 Fehlalarme zwischen 20.11. und 01.12.
+# Geprueft an einem Beispielartikel: Text frei lesbar und vollstaendig, der Hinweis
+# steht nur im Kasten darunter. Fuer diese Domain zaehlt NUR dieser eine Marker nicht;
+# die uebrigen Marker und die Kuerze-Regel (unter 100 Woerter) gelten weiter.
+MARKER_IGNORIEREN_FUER = {
+    "the-decoder.de": ("schon abonnent",),
+}
+
+
+def _ignorierte_marker(url: str) -> tuple:
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    for dom, marker in MARKER_IGNORIEREN_FUER.items():
+        if host == dom or host.endswith("." + dom):
+            return marker
+    return ()
+
+
+def _detect_paywall_teaser(text: str, url: str = ""):
     """Gibt einen Grund zurueck, wenn der Text nach Anriss statt Volltext aussieht.
 
     11.08.: Die Marker-Suche schlug im ganzen Text zu — und warf damit vier
@@ -188,7 +208,10 @@ def _detect_paywall_teaser(text: str):
     if "lorem ipsum dolor sit amet" in lower:
         return "Blindtext statt Artikel — die Anmeldung bei dieser Zeitung trägt nicht mehr"
     if words < VOLLTEXT_AB_WOERTERN:
+        _ignoriert = _ignorierte_marker(url)   # 16.12.2026: Werbekasten, s. o.
         for marker in PAYWALL_MARKERS:
+            if marker in _ignoriert:
+                continue
             if marker in lower:
                 return f"Paywall-Hinweis „{marker}“ bei nur {words} Wörtern"
     mid_sentence = t[-1] not in '.!?"\'»)' or t.endswith("…") or t.endswith("...")
@@ -800,13 +823,13 @@ def fetch_all(limit: int = 2000, progress=None, headless: bool = True,
                     problems.append(item)
                     continue
 
-            reason = _detect_paywall_teaser(item["text"])
+            reason = _detect_paywall_teaser(item["text"], item.get("url"))
             # Der laengere von beiden gewinnt — manchmal hat der Feed mehr als
             # die Seite (z. B. wenn die Seite hinter einer Huerde steht).
             if reason and len(item["feed_text"]) > len(item["text"]):
                 item["text"] = item["feed_text"]
                 item["source"] = "Feed"
-                reason = _detect_paywall_teaser(item["text"])
+                reason = _detect_paywall_teaser(item["text"], item.get("url"))
 
             if reason and _ohne_zugang(item.get("url")):
                 # Kein Abo, kein Handlungsbedarf: still uebergehen und aus der
