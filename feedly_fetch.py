@@ -186,6 +186,35 @@ def _ignorierte_marker(url: str) -> tuple:
     return ()
 
 
+# 24.12.2026: zeit.de zeigte dem Abruf statt des Artikels eine Sperrseite ("Ihre Anfrage
+# wurde blockiert ...", 477 Woerter). Die war lang genug, um als Volltext durchzugehen —
+# zwoelf Artikel galten als "vollstaendig". Eine Sperrseite erkennt man am ANFANG der
+# Seite; ein Artikel UEBER Sperren hat dort Ueberschrift und Vorspann und ist laenger.
+SPERRSEITE_BIS_WOERTER = 700
+SPERRSEITE_ANFANG_ZEICHEN = 500
+SPERRSEITE_MARKER = (
+    "ihre anfrage wurde blockiert",
+    "vor unbefugten und automatisierten zugriffen",
+    "bestätigen sie, dass sie ein mensch sind",
+    "verify you are human",
+    "verifying you are human",
+    "checking your browser before accessing",
+    "enable javascript and cookies to continue",
+    "sorry, you have been blocked",
+    "our systems have detected unusual traffic",
+    "you don't have permission to access",
+)
+
+
+def _sperrseite(text: str) -> bool:
+    """True, wenn die Seite den automatischen Abruf abgewiesen hat statt den Artikel zu zeigen."""
+    t = (text or "").strip()
+    if len(t.split()) > SPERRSEITE_BIS_WOERTER:
+        return False
+    anfang = t[:SPERRSEITE_ANFANG_ZEICHEN].lower().replace("\u2019", "'")
+    return any(m in anfang for m in SPERRSEITE_MARKER)
+
+
 def _detect_paywall_teaser(text: str, url: str = ""):
     """Gibt einen Grund zurueck, wenn der Text nach Anriss statt Volltext aussieht.
 
@@ -207,6 +236,8 @@ def _detect_paywall_teaser(text: str, url: str = ""):
     # geschrieben, als wäre es der Artikel. Blindtext ist IMMER eine Sperre.
     if "lorem ipsum dolor sit amet" in lower:
         return "Blindtext statt Artikel — die Anmeldung bei dieser Zeitung trägt nicht mehr"
+    if _sperrseite(t):
+        return "Seite sperrt automatische Abrufe — kein Artikeltext"
     if words < VOLLTEXT_AB_WOERTERN:
         _ignoriert = _ignorierte_marker(url)   # 16.12.2026: Werbekasten, s. o.
         for marker in PAYWALL_MARKERS:
